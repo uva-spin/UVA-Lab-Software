@@ -16,20 +16,27 @@ const CONTROL_API_KEY = globalThis.process?.env?.CONTROL_API_KEY || '';
 const HOST = globalThis.process?.env?.HOST || '127.0.0.1';
 const MAX_QUERY_KEYS = Number.parseInt(globalThis.process?.env?.MAX_QUERY_KEYS || '100', 10);
 const MAX_QUERY_RANGE_DAYS = Number.parseInt(globalThis.process?.env?.MAX_QUERY_RANGE_DAYS || '365', 10);
+const ENABLE_CORS = !['false', '0', 'no', 'off'].includes(
+    String(globalThis.process?.env?.ENABLE_CORS || 'true').toLowerCase(),
+);
 const ALLOWED_ORIGINS = (globalThis.process?.env?.ALLOWED_ORIGINS || 'http://localhost:5173,http://127.0.0.1:5173')
     .split(',')
     .map((origin) => origin.trim())
     .filter(Boolean);
 
 // Middleware
-app.use(cors({
-    origin(origin, callback) {
-        // Allow non-browser requests (no Origin header).
-        if (!origin) return callback(null, true);
-        if (ALLOWED_ORIGINS.includes(origin)) return callback(null, true);
-        return callback(new Error('CORS origin denied'));
-    },
-}));
+if (ENABLE_CORS) {
+    app.use(cors({
+        origin(origin, callback) {
+            // Allow non-browser requests (no Origin header).
+            if (!origin) return callback(null, true);
+            if (ALLOWED_ORIGINS.includes(origin)) return callback(null, true);
+            return callback(new Error('CORS origin denied'));
+        },
+    }));
+} else {
+    console.warn('CORS middleware is disabled via ENABLE_CORS=false');
+}
 app.use(express.json());
 app.use(express.static(path.join(__dirname, '../dist')));
 
