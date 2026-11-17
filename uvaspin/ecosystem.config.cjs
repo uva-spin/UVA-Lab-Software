@@ -2,6 +2,7 @@ module.exports = {
   apps: [{
     name: 'uvaspin',
     cwd: __dirname,
+    env_file: '../.env',
     script: './src/server.js',
     interpreter: 'node',
     instances: 1,
