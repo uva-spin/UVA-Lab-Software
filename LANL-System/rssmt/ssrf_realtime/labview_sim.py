@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
-import time
+
 import numpy as np
 
 _DIR = Path(__file__).resolve().parent
@@ -39,14 +39,6 @@ from ssrf_realtime.material_config import MaterialConfig
 from ssrf_realtime.presets import DEFAULT, material_path
 import ssrf_realtime.presets as _presets
 from ssrf_realtime.tensor_optimizer import synchronized_program
-from ssrf_realtime.lineshape import boltzmann_Q
-from ssrf_realtime.datagen import apply_program
-from ssrf_realtime.material_config import PopulationSnapshot
-
-if (_LOCAL_PKG / '__init__.py').is_file():
-    loaded = Path(sys.modules['ssrf_realtime'].__file__).resolve().parent
-    assert loaded == _LOCAL_PKG.resolve()
-
 
 # presets.py looks for materials beside the package's parent. A pasted package
 # has no materials there; use a materials directory next to this file, then the checkout.
@@ -70,7 +62,6 @@ _trace_Q = []
 
 
 def _require():
-    global model
     if model is None:
         raise RuntimeError('call lineshape() first')
 
@@ -112,7 +103,7 @@ def _advance(duration, rf_on, dnp_on):
         model.params.dt = dt
 
 
-def lineshape(material='', P0=0.45, Q0=-1.0):
+def lineshape(material='', P0=0.45, Q0=-1.0, **kwargs):
     """Build the equilibrium lineshape used by data generation.
 
     ``material`` is a preset name or JSON path. Empty uses ``d_butanol_matched``.
@@ -123,9 +114,9 @@ def lineshape(material='', P0=0.45, Q0=-1.0):
     name = str(material).strip() or DEFAULT
     q0 = None if float(Q0) < 0.0 else float(Q0)
     mat = MaterialConfig.from_dict(MaterialConfig.load(material_path(name)).to_dict())
-    mat.parameters.update(p0=float(P0), q0=q0, rf_enabled=False, dnp_enabled=False)
+    mat.parameters.update(p0=float(P0), q0=q0, rf_enabled=False, dnp_enabled=False, **kwargs)
     model = mat.make_model(preserve_state=False)
-    _init_kwargs = {'material': name, 'P0': float(P0), 'Q0': -1.0 if q0 is None else q0}
+    _init_kwargs = {**kwargs,'material': name, 'P0': float(P0), 'Q0': -1.0 if q0 is None else q0}
     _trace_t.clear()
     _trace_P.clear()
     _trace_Q.clear()
@@ -133,14 +124,13 @@ def lineshape(material='', P0=0.45, Q0=-1.0):
     return spectrum()
 
 
-def InitSim(material='', P0=0.45, Q0=-1.0):
+def InitSim(material='', P0=0.45, Q0=-1.0, **kwargs):
     """LabVIEW name for ``lineshape``."""
-    return lineshape(material, P0, Q0)
+    return lineshape(material, P0, Q0, **kwargs)
 
 
 def spectrum():
     """Current total lineshape and the true ``P``, ``Q``."""
-    global model
     _require()
     freq, _iplus, _iminus, total = model.spectrum_from_state(model.n)
     p, q = polarizations()
@@ -176,7 +166,6 @@ def apply_profile(powers, duration, dnp=False, dt=None):
     common pulse length. ``dt``, when set, is an integration ceiling, as in
     data generation's ``apply_program``. Returns the spectrum after the pulse.
     """
-    global model
     _require()
     powers = np.asarray(powers, dtype=float).reshape(-1)
     n_bins = len(model.Rplus)
@@ -253,50 +242,6 @@ def main(cmd, dt=0.0, burn_R=0.0, gamma_rf=2.0, n_steps=1, afp_mode=0, efficienc
             return _empty(f'error: {exc}')
         return _with_status(spectrum(), f'error: {exc}')
 
-def LVInit(P0=0.4):
-    freq, intensity, p0, q0, t0 = lineshape(P0=P0)
-    return (freq, intensity, p0, q0)
-    #ref = MaterialConfig.from_dict(MaterialConfig.load(material_path(DEFAULT)).to_dict())
-    #ref.parameters.update(p0=P0, q0=None, rf_enabled=False, dnp_enabled=False)
-    #ref_model = ref.make_model(preserve_state=False)
-    #_freq, _ip, _im, total = ref_model.spectrum_from_state(ref_model.n)
-    #assert freq.shape == total.shape and np.allclose(intensity, total)
-    #assert t0 == 0.0 and abs(p0 - ref_model.polarizations()['P']) < 1e-12
-    #assert abs(q0 - boltzmann_Q(p0)) < 1e-12
-    #assert polarizations() == (p0, q0)
-    #return (_freq, intensity, p0, q0)
-
-def LVExecNoRF(freq_in=[], power_in=[]):
-    global model
-    _freq, _intensity, p_main, q_main, t_main, status = main(CMD_SPECTRUM)
-    return (_freq, _intensity, p_main, q_main)
-    
-def LVExec(freq_in=[], power_in=[], duration=0.09):
-    global model
-    #powers = np.zeros(len(model.Rplus))
-    #powers[200:220] = 0.05
-    if len(freq_in) > 0:
-        #twin = PopulationSnapshot.capture(model).make_model()
-        #apply_program(twin, twin.Rplus, power_in, 0.09, dnp_on=False)
-        _f, _i, p1, q1, t1 = apply_profile(power_in, duration, dnp=False)
-        #assert np.allclose(model.n, twin.n, rtol=1e-8, atol=1e-10)
-        #assert abs(p1 - twin.polarizations()['P']) < 1e-8
-        #assert abs(q1 - twin.polarizations()['Q']) < 1e-8
-        #assert t1 == twin.t
-
-    evolve(0.06, dnp=True)
-    times, ps, qs = trace()
-    assert times[0] == 0.0 and times[-1] == model.t and len(times) >= 3
-    assert np.all(np.isfinite(ps)) and np.all(np.isfinite(qs))
-    p2, q2 = polarizations()
-    assert ps[-1] == p2 and qs[-1] == q2
-
-    _freq, _intensity, p_main, q_main, t_main, status = main(CMD_SPECTRUM)
-    assert status == 'ok' and p_main == p2 and t_main == model.t
-    return (_freq, _intensity, p2, q2)
-
-def LVEnd():
-    return 0
 
 def _demo():
     """Check lineshape, profile playback, evolution, and true P, Q against data generation."""
@@ -339,17 +284,4 @@ def _demo():
 
 
 if __name__ == '__main__':
-    #_demo()
-    (freq, inte, p, q) = LVInit()
-    print(f"p0 = {p}, q0 = {q}")
-    
-    powers = np.zeros(len(model.Rplus))
-    powers[200:220] = 0.5 # 0.05
-    
-    for ii in range(10):
-        print(f"ii = {ii} ----------")
-        (freq, inte, p, q) = LVExec([], powers)
-        print(f"  freq = {freq[:4]}")
-        print(f"  inte = {inte[:4]}")
-        print(f"  p = {p}, q = {q}")
-        time.sleep(1)
+    _demo()
