@@ -63,7 +63,7 @@ def Write_To_CSV(StringData, NumericData, SignalData):
     # TEQFile = StringData[4]
     # TEQComment = StringData[5]
     # TuneFile = StringData[6]
-    MeasurementType = StringData[7]
+    MeasurementType = StringData[0] # [7]
 
     RunNumber = NumericData[0]
     PeakAmp = NumericData[1]
@@ -112,7 +112,9 @@ def Write_To_CSV(StringData, NumericData, SignalData):
         # Sanitize the path - remove any quotes or problematic characters
         if Save_Path is None:
             # Default to a safe location if None is provided
-            Save_Path = os.path.join(os.path.expanduser("~"), "Documents", "LabVIEW_Data")
+            Save_Path = Path("C:/Users/Ptgroup/Documents/LabVIEW_Data") #os.path.join(Path("C:/Users/Ptgroup/Documents"), "LabVIEW_Data")
+#           Save_Path = os.path.join(os.path.expanduser("~"), "Documents", "LabVIEW_Data")
+            return f"Save_Path = to {Save_Path}"
         else:
             # Remove quotes and normalize path
             Save_Path = Save_Path.strip().strip("'").strip('"')
