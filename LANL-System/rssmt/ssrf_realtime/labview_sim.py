@@ -67,6 +67,7 @@ _init_kwargs = None
 _trace_t = []
 _trace_P = []
 _trace_Q = []
+_wall = None
 
 
 def _require():
@@ -119,7 +120,7 @@ def lineshape(material='', P0=0.45, Q0=-1.0, **kwargs):
     ``Q0 < 0`` keeps the Boltzmann tensor polarization for ``P0``.
     Returns ``(freq, intensity, P, Q, t)``. Intensity is ``I+ + I-``.
     """
-    global model, _init_kwargs
+    global model, _init_kwargs, _wall
     name = str(material).strip() or DEFAULT
     q0 = None if float(Q0) < 0.0 else float(Q0)
     mat = MaterialConfig.from_dict(MaterialConfig.load(material_path(name)).to_dict())
@@ -129,6 +130,7 @@ def lineshape(material='', P0=0.45, Q0=-1.0, **kwargs):
     _trace_t.clear()
     _trace_P.clear()
     _trace_Q.clear()
+    _wall = time.perf_counter()
     _record()
     return spectrum()
 
@@ -271,29 +273,17 @@ def LVExecNoRF(freq_in=[], power_in=[]):
     _freq, _intensity, p_main, q_main, t_main, status = main(CMD_SPECTRUM)
     return (_freq, _intensity, p_main, q_main)
     
-def LVExec(freq_in=[], power_in=[], duration=0.09):
-    global model
-    #powers = np.zeros(len(model.Rplus))
-    #powers[200:220] = 0.05
-    if len(freq_in) > 0:
-        #twin = PopulationSnapshot.capture(model).make_model()
-        #apply_program(twin, twin.Rplus, power_in, 0.09, dnp_on=False)
-        _f, _i, p1, q1, t1 = apply_profile(power_in, duration, dnp=False)
-        #assert np.allclose(model.n, twin.n, rtol=1e-8, atol=1e-10)
-        #assert abs(p1 - twin.polarizations()['P']) < 1e-8
-        #assert abs(q1 - twin.polarizations()['Q']) < 1e-8
-        #assert t1 == twin.t
-
-    evolve(0.06, dnp=True)
-    times, ps, qs = trace()
-    assert times[0] == 0.0 and times[-1] == model.t and len(times) >= 3
-    assert np.all(np.isfinite(ps)) and np.all(np.isfinite(qs))
-    p2, q2 = polarizations()
-    assert ps[-1] == p2 and qs[-1] == q2
-
-    _freq, _intensity, p_main, q_main, t_main, status = main(CMD_SPECTRUM)
-    assert status == 'ok' and p_main == p2 and t_main == model.t
-    return (_freq, _intensity, p2, q2)
+def LVExec(freq_in=[], power_in=[], rf_on=True, dnp_on=True):
+    """Catch the model up to wall time. ``rf_on`` applies ``power_in``; ``dnp_on`` enables DNP."""
+    global _wall
+    _require()
+    now = time.perf_counter()
+    elapsed, _wall = now - _wall, now
+    if rf_on and len(power_in) > 0:
+        apply_profile(power_in, elapsed, dnp=dnp_on)
+    else:
+        evolve(elapsed, dnp=dnp_on)
+    return spectrum()[:4]
 
 def LVEnd():
     return 0
@@ -348,7 +338,7 @@ if __name__ == '__main__':
     
     for ii in range(10):
         print(f"ii = {ii} ----------")
-        (freq, inte, p, q) = LVExec([], powers)
+        (freq, inte, p, q) = LVExec([], powers, rf_on=True, dnp_on=True)
         print(f"  freq = {freq[:4]}")
         print(f"  inte = {inte[:4]}")
         print(f"  p = {p}, q = {q}")
