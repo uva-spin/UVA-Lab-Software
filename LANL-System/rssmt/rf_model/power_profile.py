@@ -33,6 +33,9 @@ from utils.constants import DEVICE
 SCPI_PORT = 5025
 _DEFAULT_MODEL = _DIR.parent / "results" / "rf_profile_rl_batch_32_v3" / "actor.pt"
 
+N_STEP = None
+R_MIN  = None
+R_MAX  = None
 actor = None
 checkpoint = None
 device = DEVICE
@@ -55,9 +58,13 @@ class Actor(nn.Module):
         return self.net(obs).clamp(0.0, 1.0)
 
 
-def InitModel(model_path=None):
+def InitModel(model_path=None, n_step=500, r_min=-4.0, r_max=+4.0):
     """Load the trained power-profile network once per LabVIEW Python session."""
+    global N_STEP, R_MIN, R_MAX
     global actor, checkpoint, device
+    N_STEP = n_step
+    R_MIN  = r_min
+    R_MAX  = r_max
     device = DEVICE
     path = _DEFAULT_MODEL if model_path is None or str(model_path).strip() == "" else Path(model_path)
     try:
@@ -141,6 +148,32 @@ def send_scpi(address, commands, timeout=10.0):
             raise RuntimeError(f"Generator at {host}:{port} rejected the list ({reply!r})")
     return host, port
 
+def send_rf_info(frequency, amplitude, duration, wait_op=0):
+    """ Send the RF info to the ssRF computer.
+    """
+    freq_MHz = 1.0068 * frequency + 32.68 # ND3, 5 T
+    host_svr = "192.168.24.100" # ssRF computer.  socket.gethostname() for tests
+    port_svr = 11111
+    try:
+        soc = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        soc.settimeout(1.0)
+        soc.connect((host_svr, port_svr))
+        soc.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        msg = ( "SOUR:LIST:FREQ " + ",".join(format(float(v), ".8g") for v in freq_MHz) + "\n" 
+              + "SOUR:LIST:POW  " + ",".join(format(float(v), ".8g") for v in amplitude) + "\n"
+              + "SOUR:LIST:DWEL " + ",".join(format(float(duration), ".8g") for _ in range(frequency.size)) + "\n" )
+        if wait_op > 0:
+            msg += "FINISHED?\n"
+        msg += "EOT\n"
+        soc.sendall(msg.encode("ascii"))
+        if wait_op > 0:
+            for i_try in range(10):
+                buffer = soc.recv(16)
+                if "FINISHED\n" in buffer:
+                    break
+        soc.close()
+    except (ConnectionRefusedError):
+        print("Connection refused.")
 
 def _read_line(sock):
     chunks = []
@@ -154,15 +187,24 @@ def _read_line(sock):
     return b"".join(chunks).decode("ascii", errors="replace").strip()
 
 
-def main(ps, address, f_min, f_max):
+def main(ps, send_tcp=0, wait_op=0):
     """Infer the profile and send it to the generator.
 
     Returns ``(frequency, amplitude, duration)``.
     """
-    frequency, amplitude, duration = profile_from_ps(ps, f_min, f_max)
-    send_scpi(address, scpi_commands(frequency, amplitude, duration))
+    global N_STEP, R_MIN, R_MAX
+    frequency, amplitude, duration = profile_from_ps(ps, R_MIN, R_MAX)
+    print(frequency)
+    #send_scpi(address, scpi_commands(frequency, amplitude, duration))
+    if send_tcp > 0:
+        send_rf_info(frequency, amplitude, duration, wait_op)
     return (
         np.ascontiguousarray(frequency, dtype=np.float64),
         np.ascontiguousarray(amplitude, dtype=np.float64),
         float(duration),
     )
+
+if __name__ == "__main__":
+    ps = np.linspace(0.1, 0.2, n_step)
+    InitModel("actor.pt", 500, -4.0, +4.0)
+    main(ps, 1)
